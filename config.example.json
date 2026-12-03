@@ -1,6 +1,7 @@
 {
-  "refresh_token": "bearerXXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX",
-  "device_id": "your-device-id-here",
+  "accounts": [
+    {"name": "账号 1", "refresh_token": "bearerXXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX", "device_id": "your-device-id-here"}
+  ],
   "cron": "0 9 * * *",
   "auto_share": false,
   "token_b": [],

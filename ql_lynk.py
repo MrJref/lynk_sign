@@ -8,12 +8,12 @@
   - Markdown 格式推送输出 (企业微信/钉钉/飞书/Telegram/PushPlus/Bark/Server酱)
   - 自动分享任务 (配 LYNK_TOKEN_B, 每天自动刷分享积分)
 
-★★★ 最简单用法 ★★★
-  1. 编辑下面 USER_CONFIG 块, 把 USER_REFRESH_TOKEN 改成你自己的 (28 天有效的那种)
-  2. python3 ql_lynk.py      直接跑就行
+配置 config.json 的 accounts 数组，或通过青龙环境变量 LYNK_ACCOUNTS 配置账号。
+运行: python3 ql_lynk.py
 
 可选环境变量 (会覆盖脚本顶部默认值):
-  LYNK_REFRESH_TOKEN     主账号 refreshToken (bearer<uuid>)
+  LYNK_ACCOUNTS          JSON 数组，每项包含 name、refresh_token、device_id
+  LYNK_REFRESH_TOKEN     单账号 refreshToken (bearer<uuid>)
   LYNK_DEVICE_ID         设备 ID (默认内置)
   LYNK_TOKEN_B           B 账号 refreshToken (逗号分隔, 启用 auto-share 时用)
   LYNK_SHARE_CONTENT_ID  分享文章 ID (默认 2072260486405246976)
@@ -130,6 +130,89 @@ def update_config_field(key, value):
             json.dump(cfg, f, ensure_ascii=False, indent=2)
         os.replace(tmp, CONFIG_FILE)
         return True, CONFIG_FILE
+    except Exception as e:
+        return False, f"{type(e).__name__}: {e}"
+
+
+def resolve_accounts(cfg, args):
+    """返回账号列表及其来源，环境变量账号的原始 token 用作轮换记录的键。"""
+    env_accounts = os.environ.get("LYNK_ACCOUNTS", "").strip()
+    env_token = os.environ.get("LYNK_REFRESH_TOKEN", "").strip()
+    if args.token:
+        accounts = [{"refresh_token": args.token, "device_id": args.device_id or os.environ.get("LYNK_DEVICE_ID", "")}]
+        source = "env"
+    elif env_accounts:
+        accounts = json.loads(env_accounts)
+        if not isinstance(accounts, list) or not accounts:
+            raise ValueError("LYNK_ACCOUNTS 必须是非空 JSON 数组")
+        source = "env"
+    elif env_token:
+        accounts = [{"refresh_token": env_token, "device_id": os.environ.get("LYNK_DEVICE_ID", "")}]
+        source = "env"
+    else:
+        accounts = cfg.get("accounts")
+        if accounts is None:
+            accounts = [{"refresh_token": cfg.get("refresh_token", ""), "device_id": cfg.get("device_id", "")}]
+        if not isinstance(accounts, list):
+            raise ValueError("accounts 必须是数组")
+        source = "config"
+    if not accounts:
+        raise ValueError("未配置账号")
+    result = []
+    for i, account in enumerate(accounts):
+        if not isinstance(account, dict):
+            raise ValueError(f"账号 {i + 1} 必须是对象")
+        rt = str(account.get("refresh_token") or "").strip()
+        device = str(args.device_id or account.get("device_id") or "").strip()
+        if not rt or rt == "bearer<your-refresh-token>" or not device:
+            raise ValueError(f"账号 {i + 1} 必须配置 refresh_token 和 device_id")
+        result.append({"name": str(account.get("name") or f"账号 {i + 1}"), "refresh_token": rt, "device_id": device})
+    if len({a["refresh_token"] for a in result}) != len(result):
+        raise ValueError("账号 refresh_token 不能重复")
+    return result, source
+
+
+def token_state_file():
+    base = "/ql/data" if os.path.isdir("/ql/data") else os.path.dirname(CONFIG_FILE)
+    return os.environ.get("LYNK_TOKEN_FILE", "").strip() or os.path.join(base, "lynk_token_state.json")
+
+
+def load_token_state():
+    path = token_state_file()
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        state = json.load(f)
+    if not isinstance(state, dict):
+        raise ValueError("token 状态文件格式错误")
+    return state
+
+
+def save_account_token(source, original, old, new):
+    try:
+        if source == "env":
+            path = token_state_file()
+            state = load_token_state()
+            state[hashlib.sha256(original.encode()).hexdigest()] = new
+        else:
+            path = CONFIG_FILE
+            state = load_config()
+            if "accounts" in state:
+                matches = [a for a in state["accounts"] if a.get("refresh_token") == old]
+                if len(matches) != 1:
+                    raise ValueError("账号配置已变更，无法写回 token")
+                matches[0]["refresh_token"] = new
+            elif state.get("refresh_token") == old:
+                state["refresh_token"] = new
+            else:
+                raise ValueError("账号配置已变更，无法写回 token")
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        tmp = path + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(state, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+        return True, path
     except Exception as e:
         return False, f"{type(e).__name__}: {e}"
 # ==================== 配置结束 ====================
@@ -493,36 +576,6 @@ def build_share_url(content_id, share_code):
     return SHARE_URL_TEMPLATE.format(cid=content_id, is_share=is_share_enc, code=share_code)
 
 
-# ==================== 青龙环境变量持久化 ====================
-def update_ql_env(var_name, var_value):
-    candidates = [
-        os.environ.get("QL_ENV_FILE", "").strip(),
-        "/ql/config/env.sh",
-        "/ql/.env",
-        "/ql/.env.local",
-        "/data/config/env.sh",
-    ]
-    env_file = next((p for p in candidates if p and os.path.isfile(p)), None)
-    if not env_file:
-        return False, "未找到 env 文件 (设置 QL_ENV_FILE 或放 /ql/config/env.sh)"
-    try:
-        with open(env_file, "r", encoding="utf-8") as f:
-            content = f.read()
-        pattern = re.compile(rf"^export\s+{re.escape(var_name)}=.*$", re.MULTILINE)
-        new_line = f'export {var_name}="{var_value}"'
-        if pattern.search(content):
-            content = pattern.sub(new_line, content)
-        else:
-            if not content.endswith("\n"):
-                content += "\n"
-            content += new_line + "\n"
-        with open(env_file, "w", encoding="utf-8") as f:
-            f.write(content)
-        return True, env_file
-    except Exception as e:
-        return False, f"{type(e).__name__}: {e}"
-
-
 # ==================== 推送 (markdown 格式) ====================
 def md_escape_tg(text):
     """Telegram MarkdownV2 需要转义的字符"""
@@ -551,6 +604,9 @@ def _md_to_serverchan_html(text):
     return text
 
 
+CURRENT_ACCOUNT = ""
+
+
 def push_text(title, md_text):
     """多渠道推送, 返回结果汇总字符串.
 
@@ -558,6 +614,8 @@ def push_text(title, md_text):
       - 企业微信 / 钉钉 / Server酱 / 飞书: HTML <a href="URL">text</a>
       - PushPlus / Bark / Telegram: 标准 markdown [text](url)
     """
+    if CURRENT_ACCOUNT:
+        title = f"{title} - {CURRENT_ACCOUNT}"
     results = []
     html_text = _md_to_html(md_text)
     sc_html = _md_to_serverchan_html(md_text)
@@ -719,7 +777,7 @@ def do_share_task(share_client_token, content_id, share_code):
 
 
 # ==================== 主流程 ====================
-def run(rt, device_id, token_b_list=None, share_content_id=None, auto_share=False, quiet=False):
+def run(rt, device_id, token_b_list=None, share_content_id=None, auto_share=False, quiet=False, save_token=None):
     """续 token -> 签到 -> 分享 -> 推送"""
     log("INFO", "=" * 60)
     log("INFO", "领克 APP 自动签到 - 青龙面板版 v2")
@@ -749,24 +807,16 @@ def run(rt, device_id, token_b_list=None, share_content_id=None, auto_share=Fals
     rt_left = None
     rt_expire_str = ""
     if new_rt and new_rt != rt:
-        # 写回 config.json (Docker / 本地的单一事实来源)
-        cfg_ok, cfg_info = update_config_field("refresh_token", new_rt)
+        cfg_ok, cfg_info = save_token(rt, new_rt) if save_token else update_config_field("refresh_token", new_rt)
         if cfg_ok:
             log("OK", f"refreshToken 已自动写回 config.json: {cfg_info}")
         else:
             log("WARN", f"refreshToken 写回 config.json 失败: {cfg_info}")
 
-        # 兼容旧的青龙环境变量方式 (存在 env 文件时才写)
-        env_ok, env_info = update_ql_env("LYNK_REFRESH_TOKEN", new_rt)
-        if env_ok:
-            log("OK", f"refreshToken 已同步写回 env: {env_info}")
-
-        # 两边都失败才提示手动更新
-        if not cfg_ok and not env_ok:
-            log("WARN", "=" * 60)
-            log("WARN", f"refreshToken 已轮换, 但自动写回全部失败!")
-            log("WARN", f"请手动更新 config.json 的 refresh_token={new_rt}")
-            log("WARN", "=" * 60)
+        if not cfg_ok:
+            log("ERR", "refreshToken 已轮换但保存失败，请检查配置目录权限")
+            log("ERR", f"请妥善保管并手动更新 refreshToken: {new_rt}")
+            return 5
 
     if refresh_expire_at:
         rt_left = (refresh_expire_at - datetime.now()).days
@@ -968,16 +1018,12 @@ def main():
     cfg = load_config()
     cfg_push = cfg.get("push") or {}
 
-    # 配置优先级: 命令行参数 > 环境变量 (LYNK_*) > config.json > 脚本顶部兜底默认值
-    rt = (args.token or os.environ.get("LYNK_REFRESH_TOKEN") or cfg.get("refresh_token") or USER_REFRESH_TOKEN).strip()
-    device_id = (args.device_id or os.environ.get("LYNK_DEVICE_ID") or cfg.get("device_id") or USER_DEVICE_ID).strip()
-
-    if not rt or rt == "bearer<your-refresh-token>":
-        log("ERR", "未配置 refreshToken")
-        log("ERR", "1) 编辑脚本顶部的 USER_REFRESH_TOKEN, 或")
-        log("ERR", "2) 设置环境变量 LYNK_REFRESH_TOKEN, 或")
-        log("ERR", "3) 传 --token 参数")
-        sys.exit(1)
+    try:
+        accounts, source = resolve_accounts(cfg, args)
+        token_state = load_token_state() if source == "env" else {}
+    except (ValueError, OSError) as e:
+        log("ERR", f"账号配置错误: {e}")
+        return 1
 
     # B 账号列表 (config.json 里可以是数组或逗号分隔字符串)
     cfg_token_b = cfg.get("token_b")
@@ -1013,22 +1059,28 @@ def main():
     if args.no_cache:
         clear_cached_at()
 
-    try:
-        rc = run(
-            rt,
-            device_id,
-            token_b_list=token_b_list,
-            share_content_id=share_content_id,
-            auto_share=auto_share,
-            quiet=args.quiet,
-        )
-        sys.exit(rc)
-    except Exception as e:
-        log("ERR", f"未捕获异常: {e}")
-        log("ERR", traceback.format_exc())
-        push_text("领克签到异常", f"**❌ 脚本崩溃**\n\n```\n{traceback.format_exc()[:600]}\n```")
-        sys.exit(99)
+    global CURRENT_ACCOUNT
+    failed = 0
+    for account in accounts:
+        CURRENT_ACCOUNT = account["name"]
+        original = account["refresh_token"]
+        rt = token_state.get(hashlib.sha256(original.encode()).hexdigest(), original)
+        log("INFO", f"开始处理 {CURRENT_ACCOUNT}")
+        try:
+            rc = run(
+                rt, account["device_id"], token_b_list=token_b_list,
+                share_content_id=share_content_id, auto_share=auto_share, quiet=args.quiet,
+                save_token=lambda old, new: save_account_token(source, original, old, new),
+            )
+        except Exception as e:
+            log("ERR", f"账号执行异常: {e}")
+            log("ERR", traceback.format_exc())
+            push_text("领克签到异常", f"**❌ 脚本崩溃**\n\n```\n{traceback.format_exc()[:600]}\n```")
+            rc = 99
+        failed += bool(rc)
+    log("INFO", f"账号执行完成: {len(accounts) - failed}/{len(accounts)} 成功")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -1,4 +1,4 @@
-# 领克 APP 自动签到 · Docker 版
+# 领克 APP 自动签到
 
 支持下原作者：https://github.com/sy5t4w-del/lynk_auto_sign
 顺带帮我点点star哦！！
@@ -9,6 +9,8 @@
 ## ✨ 功能特性
 
 - 🖥️ **可视化配置页**：浏览器里改配置，无需编辑脚本
+- 👥 **多账号签到**：分别配置 refreshToken 和 deviceId，逐个执行，单个失败不影响其他账号
+- 🐉 **青龙面板**：支持通过环境变量配置账号，轮换后的 token 保存在青龙数据目录
 - ⏰ **cron 定时调度**：自定义运行时间，改完即时生效，无需重启容器
 - ▶️ **手动触发**：配置页「保存并立即执行」/ 日志页「立即运行」
 - 📄 **运行日志**：每次运行一条记录，成功/失败一目了然，保留 35 天，可在线查看
@@ -82,13 +84,30 @@ docker compose up -d --build
 
 | 字段 | 说明 | 必填 |
 |------|------|:---:|
-| `refresh_token` | 主账号 refreshToken（28 天有效，`bearer<uuid>` 格式） | ✅ |
-| `device_id` | 设备 ID（登录 URL 里的 `deviceId` 参数） | ✅ |
+| `accounts` | 签到账号数组，每项包含 `name`、`refresh_token` 和 `device_id` | ✅ |
 | `cron` | 运行计划，标准 5 段 cron 表达式 | ✅ |
 | `auto_share` | 是否启用自动分享刷积分（`true`/`false`） | |
 | `token_b` | B 账号 refreshToken 列表（帮主账号点击分享） | |
 | `share_content_id` | 分享文章 ID，默认热门文章 | |
 | `push.*` | 各推送渠道的 webhook / token（见下） | |
+
+旧版顶层 `refresh_token` 和 `device_id` 仍可使用；在网页保存配置时会迁移到 `accounts`。账号共用运行计划、分享设置和推送渠道，每个账号单独推送结果。
+
+## 🐉 青龙面板部署
+
+1. 在青龙的订阅管理中添加本仓库 `https://github.com/MrJref/lynk_sign.git`，拉取 `ql_lynk.py`；或者将该脚本添加到面板脚本目录。
+2. 在依赖管理中安装 Python 依赖 `requests`。
+3. 在环境变量中新增 `LYNK_ACCOUNTS`，值为 JSON 数组，每个账号填写各自的 refreshToken 和 deviceId，例如：
+
+   ```json
+   [{"name":"账号 1","refresh_token":"bearer第一个token","device_id":"第一个设备ID"},{"name":"账号 2","refresh_token":"bearer第二个token","device_id":"第二个设备ID"}]
+   ```
+
+4. 新建定时任务，命令填写 `task <脚本的实际路径>/ql_lynk.py`，定时规则例如 `0 9 * * *`。订阅自动创建任务时也可检查并调整命令与规则。
+
+单账号也可使用 `LYNK_REFRESH_TOKEN` 和 `LYNK_DEVICE_ID` 两个环境变量。`LYNK_ACCOUNTS` 优先于这两个变量；命令行 `--token` 优先级最高。推送变量使用脚本顶部列出的 `PUSH_*` 名称，分享设置可使用 `LYNK_AUTO_SHARE`、`LYNK_TOKEN_B` 和 `LYNK_SHARE_CONTENT_ID`。
+
+环境变量账号的 refreshToken 轮换结果保存在 `/ql/data/lynk_token_state.json`（可用 `LYNK_TOKEN_FILE` 指定其他持久化路径），后续运行自动读取，不会修改青龙环境变量。请持久化并保护该文件；重新抓取 token 后更新环境变量即可。删除该文件会丢失轮换结果，可能需要重新抓取 token。
 
 ### 如何获取 token
 

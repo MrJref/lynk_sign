@@ -147,8 +147,7 @@ def cron_next(expr, base):
 
 # config.json 缺失时的默认结构
 DEFAULT_CONFIG = {
-    "refresh_token": "",
-    "device_id": "",
+    "accounts": [],
     "cron": "0 9 * * *",
     "auto_share": False,
     "token_b": [],
@@ -178,6 +177,8 @@ def read_config():
                 data = json.load(f) or {}
             merged = dict(DEFAULT_CONFIG)
             merged.update(data)
+            if "accounts" not in data and (data.get("refresh_token") or data.get("device_id")):
+                merged["accounts"] = [{"name": "账号 1", "refresh_token": data.get("refresh_token", ""), "device_id": data.get("device_id", "")}]
             merged["push"] = {**DEFAULT_CONFIG["push"], **(data.get("push") or {})}
             return merged
         except Exception as e:
@@ -188,8 +189,8 @@ def read_config():
 def write_config(data):
     """只保留已知字段并原子写入 (临时文件 + os.replace)."""
     clean = {
-        "refresh_token": str(data.get("refresh_token", "")).strip(),
-        "device_id": str(data.get("device_id", "")).strip(),
+        "accounts": [{k: str(a.get(k, "")).strip() for k in ("name", "refresh_token", "device_id")}
+                     for a in data.get("accounts", [])],
         "cron": str(data.get("cron", "") or DEFAULT_CONFIG["cron"]).strip(),
         "auto_share": bool(data.get("auto_share", False)),
         "token_b": [str(t).strip() for t in (data.get("token_b") or []) if str(t).strip()],

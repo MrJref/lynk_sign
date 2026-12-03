@@ -140,16 +140,10 @@
 
     <!-- 主账号 -->
     <div class="card">
-      <h2>主账号 <span class="tag req">必填</span></h2>
+      <h2>签到账号 <span class="tag req">必填</span></h2>
       <p class="desc">从领克 app 抓包 <code>app-services.lynkco.com.cn</code> 的 mobileCodeLogin 响应里获取。</p>
-      <div class="field">
-        <label>refreshToken <span class="hint">28 天有效, bearer&lt;uuid&gt; 格式</span></label>
-        <textarea id="refresh_token" placeholder="bearerXXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX"></textarea>
-      </div>
-      <div class="field">
-        <label>设备 ID (deviceId) <span class="hint">登录 URL 的 deviceId 参数</span></label>
-        <input type="text" id="device_id" placeholder="8655960c114c...">
-      </div>
+      <div id="accounts"></div>
+      <div class="field"><button type="button" class="ghost sm" id="add-account">添加账号</button></div>
     </div>
 
     <!-- 分享任务 -->
@@ -221,7 +215,7 @@
 </div>
 
 <script>
-  const TOP = ["refresh_token", "device_id", "share_content_id", "cron"];
+  const TOP = ["share_content_id", "cron"];
   const PUSH = ["wecom_webhook","dingtalk_webhook","feishu_webhook","tg_bot_token","tg_chat_id","serverchan_key","pushplus_token","bark_url"];
   const $ = id => document.getElementById(id);
   const statusEl = $("status");
@@ -245,8 +239,25 @@
   }));
 
   // ---- config ----
+  function addAccount(account = {}) {
+    const row = document.createElement("div");
+    row.className = "account";
+    row.innerHTML = '<div class="field"><label>账号名称</label><input type="text" class="account-name" placeholder="账号名称"></div>' +
+      '<div class="field"><label>refreshToken</label><textarea class="account-token" placeholder="bearer..."></textarea></div>' +
+      '<div class="field"><label>设备 ID (deviceId)</label><input type="text" class="account-device" placeholder="deviceId"></div>' +
+      '<div class="field"><button type="button" class="ghost sm remove-account">删除账号</button></div>';
+    row.querySelector('.account-name').value = account.name || '';
+    row.querySelector('.account-token').value = account.refresh_token || '';
+    row.querySelector('.account-device').value = account.device_id || '';
+    row.querySelector('.remove-account').addEventListener('click', () => row.remove());
+    $('accounts').appendChild(row);
+  }
+  $('add-account').addEventListener('click', () => addAccount());
   function fill(cfg) {
     TOP.forEach(k => { if ($(k)) $(k).value = cfg[k] || ""; });
+    $('accounts').replaceChildren();
+    const accounts = cfg.accounts && cfg.accounts.length ? cfg.accounts : [{}];
+    accounts.forEach(addAccount);
     $("auto_share").checked = !!cfg.auto_share;
     const tb = cfg.token_b;
     $("token_b").value = Array.isArray(tb) ? tb.join("\n") : (tb || "");
@@ -256,6 +267,11 @@
   function collect() {
     const cfg = { push: {} };
     TOP.forEach(k => cfg[k] = $(k).value.trim());
+    cfg.accounts = Array.from(document.querySelectorAll('.account'), row => ({
+      name: row.querySelector('.account-name').value.trim(),
+      refresh_token: row.querySelector('.account-token').value.trim(),
+      device_id: row.querySelector('.account-device').value.trim()
+    }));
     cfg.auto_share = $("auto_share").checked;
     cfg.token_b = $("token_b").value.split(/[\n,]/).map(s => s.trim()).filter(Boolean);
     PUSH.forEach(k => cfg.push[k] = $(k).value.trim());
@@ -271,11 +287,13 @@
     } catch (e) { setStatus("加载失败: " + e.message, "err"); }
   }
   async function saveConfig(silent) {
-    if (!$("refresh_token").value.trim()) { setStatus("refreshToken 不能为空", "err"); return false; }
+    const cfg = collect();
+    if (!cfg.accounts.length || cfg.accounts.some(a => !a.refresh_token || !a.device_id)) { setStatus("每个账号都需要填写 refreshToken 和设备 ID", "err"); return false; }
+    if (new Set(cfg.accounts.map(a => a.refresh_token)).size !== cfg.accounts.length) { setStatus("账号 refreshToken 不能重复", "err"); return false; }
     const btn = $("save"); btn.disabled = true;
     if (!silent) setStatus("保存中...");
     try {
-      const r = await fetch("/api/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(collect()) });
+      const r = await fetch("/api/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cfg) });
       const res = await r.json().catch(() => ({}));
       if (!r.ok || res.ok === false) throw new Error(res.error || ("HTTP " + r.status));
       if (!silent) setStatus("✅ 已保存" + (res.next_run ? "，下次运行 " + res.next_run : ""), "ok");
