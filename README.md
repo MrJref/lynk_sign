@@ -95,7 +95,13 @@ docker compose up -d --build
 
 ## 🐉 青龙面板部署
 
-1. 在青龙的订阅管理中添加本仓库 `https://github.com/MrJref/lynk_sign.git`，拉取 `ql_lynk.py`；或者将该脚本添加到面板脚本目录。
+1. 在青龙容器终端执行以下命令，拉取签到脚本并创建签到定时任务：
+
+   ```bash
+   ql repo https://github.com/MrJref/lynk_sign.git "ql_lynk" "" "" "main"
+   ```
+
+   脚本默认每天 9:00 运行，时间以青龙容器时区为准，可在定时任务中调整。上述命令执行一次只拉取一次；如需自动更新，可在青龙定时任务中添加同一条命令并设置更新频率。也可在订阅管理中配置仓库地址、分支 `main` 和拉取文件白名单 `ql_lynk`，并启用自动创建任务。
 2. 在依赖管理中安装 Python 依赖 `requests`。
 3. 在环境变量中新增 `LYNK_ACCOUNTS`，值为 JSON 数组，每个账号填写各自的 refreshToken 和 deviceId，例如：
 
@@ -103,7 +109,7 @@ docker compose up -d --build
    [{"name":"账号 1","refresh_token":"bearer第一个token","device_id":"第一个设备ID"},{"name":"账号 2","refresh_token":"bearer第二个token","device_id":"第二个设备ID"}]
    ```
 
-4. 新建定时任务，命令填写 `task <脚本的实际路径>/ql_lynk.py`，定时规则例如 `0 9 * * *`。订阅自动创建任务时也可检查并调整命令与规则。
+4. 在定时任务中检查自动创建的签到任务并手动运行一次。若面板版本未自动创建任务，可手动新建，命令填写 `task <脚本的实际路径>/ql_lynk.py`，定时规则例如 `0 9 * * *`。
 
 单账号也可使用 `LYNK_REFRESH_TOKEN` 和 `LYNK_DEVICE_ID` 两个环境变量。`LYNK_ACCOUNTS` 优先于这两个变量；命令行 `--token` 优先级最高。推送变量使用脚本顶部列出的 `PUSH_*` 名称，分享设置可使用 `LYNK_AUTO_SHARE`、`LYNK_TOKEN_B` 和 `LYNK_SHARE_CONTENT_ID`。
 
