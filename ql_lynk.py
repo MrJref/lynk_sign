@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-# cron: 0 9 * * *
+# cron: 0 6 * * *
 # name: 领克 APP 自动签到
 """
 领克 APP 自动签到 - 青龙面板专用版 v2
@@ -29,7 +29,7 @@
   PUSH_PUSHPLUS_TOKEN    PushPlus Token
   PUSH_BARK_URL          Bark 推送 URL
 
-青龙定时: 0 9 * * *  (每天 9 点)
+青龙定时: 0 6 * * *  (每天 6 点)
 """
 
 import os
