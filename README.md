@@ -146,7 +146,34 @@ docker compose up -d --build
 
 4. 在定时任务中检查自动创建的签到任务并手动运行一次。若面板版本未自动创建任务，可手动新建，命令填写 `task <脚本的实际路径>/ql_lynk.py`，定时规则例如 `0 6 * * *`。
 
-单账号也可使用 `LYNK_REFRESH_TOKEN` 和 `LYNK_DEVICE_ID` 两个环境变量。`LYNK_ACCOUNTS` 优先于这两个变量；命令行 `--token` 优先级最高。推送变量使用脚本顶部列出的 `PUSH_*` 名称，分享设置可使用 `LYNK_AUTO_SHARE`、`LYNK_TOKEN_B` 和 `LYNK_SHARE_CONTENT_ID`。
+### 青龙环境变量
+
+在青龙「环境变量」中按需分别添加以下变量，不需要把整个 `config.json` 填入一个变量。
+
+| 变量名 | 对应配置字段 | 含义 |
+|------|------|------|
+| `LYNK_ACCOUNTS` | `accounts` | 账号 JSON 数组，每项包含 `name`、`refresh_token` 和 `device_id`；格式见上面的示例 |
+| `LYNK_REFRESH_TOKEN` | `refresh_token` | 单账号的 refreshToken，需与 `LYNK_DEVICE_ID` 一起使用 |
+| `LYNK_DEVICE_ID` | `device_id` | 单账号的设备 ID；使用 `LYNK_ACCOUNTS` 时需在每个账号内填写 `device_id` |
+| `LYNK_AUTO_SHARE` | `auto_share` | 填 `1`、`true`、`yes` 或 `on` 启用自动分享，默认关闭 |
+| `LYNK_TOKEN_B` | `token_b` | 用于自动分享的 B 账号 refreshToken，多个用英文逗号分隔 |
+| `LYNK_SHARE_CONTENT_ID` | `share_content_id` | 分享文章 ID，默认 `2072260486405246976` |
+| `PUSH_WECOM_WEBHOOK` | `push.wecom_webhook` | 企业微信机器人 webhook |
+| `PUSH_DINGTALK_WEBHOOK` | `push.dingtalk_webhook` | 钉钉机器人 webhook |
+| `PUSH_FEISHU_WEBHOOK` | `push.feishu_webhook` | 飞书机器人 webhook |
+| `PUSH_TG_BOT_TOKEN` | `push.tg_bot_token` | Telegram Bot Token，需同时设置 `PUSH_TG_CHAT_ID` |
+| `PUSH_TG_CHAT_ID` | `push.tg_chat_id` | Telegram Chat ID |
+| `PUSH_SERVERCHAN_KEY` | `push.serverchan_key` | Server酱 SendKey |
+| `PUSH_PUSHPLUS_TOKEN` | `push.pushplus_token` | PushPlus Token |
+| `PUSH_BARK_URL` | `push.bark_url` | Bark 推送 URL |
+| `LYNK_CONFIG_FILE` | 无 | 指定 `config.json` 的完整路径；默认读取脚本同目录下的 `config.json` |
+| `LYNK_TOKEN_FILE` | 无 | 指定环境变量账号的 token 轮换状态文件路径 |
+| `TZ` | 无 | 脚本使用的时区，默认 `Asia/Shanghai`；青龙定时任务的触发时间由青龙容器时区决定 |
+| `LYNK_TZ_OFFSET` | 无 | 无法加载时区数据库时使用的 UTC 偏移小时数，默认 `8` |
+
+单账号可以使用 `LYNK_REFRESH_TOKEN` 和 `LYNK_DEVICE_ID`，也可以使用 `LYNK_ACCOUNTS`。账号来源的优先级为命令行 `--token`、`LYNK_ACCOUNTS`、`LYNK_REFRESH_TOKEN`、配置文件。其他选项通常是非空环境变量优先于配置文件；自动分享例外，只要环境变量或配置文件中任一处启用就会启用，因此要关闭时需确保配置文件中的 `auto_share` 也为 `false`。
+
+`config.json` 中的 `cron` 用于项目自身的调度器，不控制青龙签到任务。青龙部署请在「定时任务」中修改签到时间；订阅的定时规则控制仓库更新时间。可以通过 `LYNK_CONFIG_FILE` 使用配置文件，账号从该文件读取时，轮换后的 refreshToken 会写回文件。
 
 环境变量账号的 refreshToken 轮换结果保存在 `/ql/data/lynk_token_state.json`（可用 `LYNK_TOKEN_FILE` 指定其他持久化路径），后续运行自动读取，不会修改青龙环境变量。请持久化并保护该文件；重新抓取 token 后更新环境变量即可。删除该文件会丢失轮换结果，可能需要重新抓取 token。
 
